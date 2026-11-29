@@ -16,6 +16,7 @@ import {
   INVITE_UNAVAILABLE,
 } from "./lib/inviteThrottle";
 import {
+  earliestKickoffLockReachedAtMs,
   earliestStartWeekKickoffMs,
   isAdmissionClosed,
   resolveAdmissionClosedAtMs,
@@ -149,6 +150,7 @@ async function ensureAdmissionLatch(
     nowMs,
     admissionClosedAtMs: undefined,
     earliestKickoffMs: earliest,
+    kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
   });
   if (closedAt === null) {
     return false;
@@ -157,7 +159,7 @@ async function ensureAdmissionLatch(
   return true;
 }
 
-/** Admission closed from latch or Start Week earliest kickoff. */
+/** Admission closed from latch, Start Week kickoff, or sticky game lock. */
 async function poolAdmissionClosed(
   ctx: QueryCtx | MutationCtx,
   pool: Doc<"pools">,
@@ -171,6 +173,7 @@ async function poolAdmissionClosed(
     nowMs,
     admissionClosedAtMs: undefined,
     earliestKickoffMs: earliestStartWeekKickoffMs(games),
+    kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
   });
 }
 
@@ -507,6 +510,7 @@ export const previewInvite = query({
           nowMs,
           admissionClosedAtMs: undefined,
           earliestKickoffMs: earliest,
+          kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
         }) !== null;
     }
 

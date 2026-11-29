@@ -39,7 +39,10 @@ import {
   PoolEntryError,
   poolMaxEntriesPerUser,
 } from "./lib/poolEntries";
-import { isAdmissionClosed } from "./lib/membershipCutoff";
+import {
+  earliestKickoffLockReachedAtMs,
+  isAdmissionClosed,
+} from "./lib/membershipCutoff";
 import {
   loadEarliestKickoffByWeek,
   resolveBoardWeek,
@@ -341,6 +344,7 @@ async function assertPoolAdmissionOpen(
       nowMs,
       admissionClosedAtMs: pool.admissionClosedAtMs,
       earliestKickoffMs,
+      kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
     })
   ) {
     throw new PoolError("Pool admission is closed — entries cannot change");
@@ -444,6 +448,7 @@ export const listMyPoolEntries = query({
       nowMs: args.nowMs,
       admissionClosedAtMs: pool.admissionClosedAtMs,
       earliestKickoffMs,
+      kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
     });
 
     const entries = await listActiveEntriesForParticipant(

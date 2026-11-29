@@ -12,6 +12,7 @@ import {
   returningInviteUrlFromToken,
 } from "./lib/inviteCrypto";
 import {
+  earliestKickoffLockReachedAtMs,
   earliestStartWeekKickoffMs,
   resolveAdmissionClosedAtMs,
 } from "./lib/membershipCutoff";
@@ -497,6 +498,7 @@ export const previewReturningInvite = query({
           nowMs,
           admissionClosedAtMs: undefined,
           earliestKickoffMs: earliest,
+          kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
         }) !== null;
     }
 
@@ -565,6 +567,7 @@ export const acceptReturningInvite = mutation({
         nowMs,
         admissionClosedAtMs: undefined,
         earliestKickoffMs: earliest,
+        kickoffLockReachedAtMs: earliestKickoffLockReachedAtMs(games),
       });
       if (closedAt !== null) {
         await ctx.db.patch(pool._id, { admissionClosedAtMs: closedAt });
