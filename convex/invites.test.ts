@@ -313,6 +313,81 @@ describe("membership cutoff (acceptance scenario 3)", () => {
     );
     expect(memberships).toHaveLength(1);
   });
+
+  it("refuses late join after reached kickoff postpones without a prior refuse latch", async () => {
+    const t = convexTest(schema, modules);
+    const kickoff = Date.now() + 60_000;
+    await seedAvailableSeasonWithSlate(t, { week1KickoffMs: kickoff });
+    const asAlex = t.withIdentity(fullyVerifiedIdentity());
+    await asAlex.mutation(api.participants.ensureMyParticipant, {});
+    const created = await asAlex.mutation(api.pools.createPool, {
+      name: "Postpone Reopen Pool",
+      type: "survivor",
+      startWeek: 1,
+      pickLockMode: "gameKickoff",
+    });
+    await asAlex.mutation(api.invites.confirmStepUp, {});
+    const invite = await asAlex.mutation(api.invites.createOrRetrieveInvite, {
+      poolId: created.poolId,
+    });
+    const rawToken = invite.url.replace("/join/", "");
+
+    const priorKickoffMs = Date.now() - 60_000;
+    const postponedKickoffMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+
+    // Kickoff was reached, then schedule sync postponed the game. That path
+    // latches kickoffLockReachedAtMs on the game without writing
+    // pool.admissionClosedAtMs when nobody attempted a refuse in between.
+    await t.run(async (ctx) => {
+      const games = await ctx.db
+        .query("nflGames")
+        .withIndex("by_seasonId_and_week", (q) =>
+          q.eq("seasonId", created.seasonId).eq("week", 1),
+        )
+        .take(8);
+      for (const g of games) {
+        await ctx.db.patch(g._id, {
+          scheduledKickoffMs: postponedKickoffMs,
+          kickoffLockReachedAtMs: priorKickoffMs,
+        });
+      }
+    });
+
+    const poolBefore = await t.run(async (ctx) => ctx.db.get(created.poolId));
+    expect(poolBefore?.admissionClosedAtMs).toBeUndefined();
+
+    const asBlake = t.withIdentity(
+      fullyVerifiedIdentity({
+        subject: "clerk_postpone_reopen",
+        email: "postpone@example.com",
+        name: "Postpone Blake",
+        phoneNumber: "+15554445555",
+        sid: "sess_postpone_1",
+      }),
+    );
+    await asBlake.mutation(api.participants.ensureMyParticipant, {});
+
+    await expect(
+      asBlake.mutation(api.invites.acceptInvite, {
+        token: rawToken,
+        acknowledgedContactVisibility: true,
+      }),
+    ).resolves.toMatchObject({
+      created: false,
+      refusedReason: "admission_closed",
+    });
+
+    const poolAfter = await t.run(async (ctx) => ctx.db.get(created.poolId));
+    expect(poolAfter?.admissionClosedAtMs).toBe(priorKickoffMs);
+
+    const memberships = await t.run(async (ctx) =>
+      ctx.db
+        .query("poolMemberships")
+        .withIndex("by_poolId", (q) => q.eq("poolId", created.poolId))
+        .collect(),
+    );
+    expect(memberships).toHaveLength(1);
+  });
 });
 
 describe("invite credential security + step-up", () => {

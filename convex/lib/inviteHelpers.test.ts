@@ -5,6 +5,7 @@ import {
   INVITE_UNAVAILABLE,
 } from "./inviteThrottle";
 import {
+  earliestKickoffLockReachedAtMs,
   earliestStartWeekKickoffMs,
   isAdmissionClosed,
   resolveAdmissionClosedAtMs,
@@ -69,6 +70,32 @@ describe("membershipCutoff", () => {
         earliestKickoffMs: 100,
       }),
     ).toBe(false);
+  });
+
+  it("keeps admission closed when a Start Week game latched Game Kickoff Lock", () => {
+    expect(
+      earliestKickoffLockReachedAtMs([
+        { kickoffLockReachedAtMs: undefined },
+        { kickoffLockReachedAtMs: 100 },
+        { kickoffLockReachedAtMs: 80 },
+      ]),
+    ).toBe(80);
+    expect(
+      isAdmissionClosed({
+        nowMs: 50,
+        admissionClosedAtMs: undefined,
+        earliestKickoffMs: 500,
+        kickoffLockReachedAtMs: 100,
+      }),
+    ).toBe(true);
+    expect(
+      resolveAdmissionClosedAtMs({
+        nowMs: 50,
+        admissionClosedAtMs: undefined,
+        earliestKickoffMs: 500,
+        kickoffLockReachedAtMs: 100,
+      }),
+    ).toBe(100);
   });
 });
 
