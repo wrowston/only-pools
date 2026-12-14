@@ -8,6 +8,7 @@ import {
   getPoolPanelEssentialSpecs,
   getStandingsEssentialSpecs,
   makeRouteQuerySpec,
+  prewarmInPool,
   prewarmSpecs,
   resetPrewarmDedupeForTests,
 } from "./convexRouteData";
@@ -103,6 +104,22 @@ describe("convexRouteData", () => {
     prewarmSpecs(convex, specs, { dedupeMs: 60_000 });
     prewarmSpecs(convex, specs, { dedupeMs: 60_000 });
     expect(prewarmQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("prewarmInPool extends subscriptions and dedupes repeat entry warms", () => {
+    const prewarmQuery = vi.fn();
+    const convex = { prewarmQuery } as unknown as Parameters<
+      typeof prewarmInPool
+    >[0];
+    const poolId = "jd7abc123" as Id<"pools">;
+    prewarmInPool(convex, poolId, "confidence");
+    expect(prewarmQuery.mock.calls.length).toBeGreaterThan(0);
+    for (const [call] of prewarmQuery.mock.calls) {
+      expect(call.extendSubscriptionFor).toBe(60_000);
+    }
+    const warmedCount = prewarmQuery.mock.calls.length;
+    prewarmInPool(convex, poolId, "confidence");
+    expect(prewarmQuery.mock.calls.length).toBe(warmedCount);
   });
 });
 

@@ -132,6 +132,20 @@ describe("API-Sports live sync policy", () => {
     ).toBe(true);
   });
 
+  it("does not enqueue catch-up for postponed slates", () => {
+    const afterLiveWindow = KICKOFF_MS + SCHEDULED_LIVE_GRACE_MS + 1;
+    expect(
+      needsUnresolvedResultCatchUp(
+        {
+          lifecycle: "postponed",
+          scheduledKickoffMs: KICKOFF_MS,
+          resultAuthority: "none",
+        },
+        afterLiveWindow,
+      ),
+    ).toBe(false);
+  });
+
   it("does not count a scheduled pre-kickoff game as missing from a successful slate", () => {
     const game = {
       lifecycle: "scheduled" as const,
