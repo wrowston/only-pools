@@ -174,4 +174,33 @@ describe("My Pools for authenticated Participant", () => {
     const result = await fresh.mutation(api.participants.ensureMyParticipant, {});
     expect(result.participantId).toBeTruthy();
   });
+
+  it("does not wipe stored email or phone when a later JWT omits them", async () => {
+    const t = convexTest(schema, modules);
+    const asAlex = t.withIdentity(fullyVerifiedIdentity());
+    const { participantId } = await asAlex.mutation(
+      api.participants.ensureMyParticipant,
+      {},
+    );
+
+    const before = await t.run(async (ctx) => ctx.db.get(participantId));
+    expect(before?.email).toBe("alex@example.com");
+    expect(before?.phone).toBe("+15551234567");
+    expect(before?.emailVerified).toBe(true);
+
+    const sparse = t.withIdentity(
+      fullyVerifiedIdentity({
+        email: undefined,
+        emailVerified: false,
+        phoneNumber: undefined,
+        phoneNumberVerified: false,
+      }),
+    );
+    await sparse.mutation(api.participants.ensureMyParticipant, {});
+
+    const after = await t.run(async (ctx) => ctx.db.get(participantId));
+    expect(after?.email).toBe("alex@example.com");
+    expect(after?.phone).toBe("+15551234567");
+    expect(after?.emailVerified).toBe(true);
+  });
 });

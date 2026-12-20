@@ -932,3 +932,65 @@ describe("applySurvivorScoringRevision (scenarios 32–34)", () => {
     });
   });
 });
+
+describe("Survivor terminal completion with earlier Pending Week", () => {
+  it("does not complete the Pool when a later week settles while an earlier week is still pending", async () => {
+    const t = convexTest(schema, modules);
+    const seeded = await seedSurvivorWorld(t);
+    const { asAlex, poolId, memberIds } = await createPoolWithMembers(t, {
+      members: ["blake"],
+    });
+    const asBlake = t.withIdentity(blakeIdentity());
+
+    await asAlex.mutation(api.survivorPicks.autosaveSurvivorPick, {
+      poolId,
+      week: 1,
+      nflTeamId: seeded.kc,
+    });
+    await asBlake.mutation(api.survivorPicks.autosaveSurvivorPick, {
+      poolId,
+      week: 1,
+      nflTeamId: seeded.buf,
+    });
+    await asAlex.mutation(api.survivorPicks.autosaveSurvivorPick, {
+      poolId,
+      week: 2,
+      nflTeamId: seeded.phi,
+    });
+    await asBlake.mutation(api.survivorPicks.autosaveSurvivorPick, {
+      poolId,
+      week: 2,
+      nflTeamId: seeded.dal,
+    });
+
+    // Week 1 stays unverified. Week 2 verifies with Alex win / Blake loss.
+    await moveKickoffPast(t, seeded.week2GameId!);
+    await verifyGame(t, seeded.week2GameId!, 28, 14);
+
+    const result = await t.mutation(
+      internal.survivorScoring.applySurvivorScoringRevision,
+      { poolId, week: 2 },
+    );
+
+    expect(result).toMatchObject({
+      status: "published",
+      weekSettled: true,
+      poolStatus: "active",
+    });
+
+    const pool = await t.run(async (ctx) => ctx.db.get(poolId));
+    expect(pool?.status).toBe("active");
+    expect(pool?.completedWeek).toBeUndefined();
+
+    const standings = await asAlex.query(
+      api.survivorScoring.getSurvivorStandings,
+      { poolId },
+    );
+    const alex = standings!.rows.find((r) => r.participantId === memberIds.alex);
+    const blake = standings!.rows.find(
+      (r) => r.participantId === memberIds.blake,
+    );
+    expect(alex?.eligibility).not.toBe("winner");
+    expect(blake?.eligibility).not.toBe("winner");
+  });
+});

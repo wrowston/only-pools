@@ -664,6 +664,7 @@ export const autosaveConfidence = mutation({
         pool._id,
         args.week,
         nowMs,
+        entry._id,
       );
     }
 

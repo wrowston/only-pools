@@ -396,6 +396,8 @@ export const applySurvivorScoringRevision = internalMutation({
     }
 
     let targetWeekSettled = false;
+    /** Earlier Pool Weeks still have pending/replaceable Alive outcomes. */
+    let priorWeeksUnresolved = false;
     let targetFingerprint = "";
     const targetOutcomes = new Map<
       Id<"poolEntries">,
@@ -549,19 +551,31 @@ export const applySurvivorScoringRevision = internalMutation({
         weekFullyLocked: locked,
       });
 
+      const enteredAliveOutcomes = weekOutcomes.filter(
+        (outcome) => outcome.enteredAlive,
+      );
+      // Resolved picked games may settle before the rest of the slate locks.
+      // A pre-lock invalidation is different: it remains replaceable, so it
+      // cannot settle the week until the full lock closes that opportunity.
+      const hasReplaceableInvalidation =
+        !locked &&
+        enteredAliveOutcomes.some(
+          (outcome) => outcome.outcome === "invalidated",
+        );
+      const weekUnresolvedForAlive =
+        hasReplaceableInvalidation ||
+        (enteredAlive.length > 0 &&
+          enteredAliveOutcomes.some(
+            (outcome) => outcome.outcome === "pending",
+          ));
+
+      if (w < args.week && weekUnresolvedForAlive) {
+        // Do not designate winners while an earlier Pool Week is still open.
+        priorWeeksUnresolved = true;
+      }
+
       if (w === args.week) {
         targetFingerprint = fingerprint;
-        const enteredAliveOutcomes = weekOutcomes.filter(
-          (outcome) => outcome.enteredAlive,
-        );
-        // Resolved picked games may settle before the rest of the slate locks.
-        // A pre-lock invalidation is different: it remains replaceable, so it
-        // cannot settle the week until the full lock closes that opportunity.
-        const hasReplaceableInvalidation =
-          !locked &&
-          enteredAliveOutcomes.some(
-            (outcome) => outcome.outcome === "invalidated",
-          );
         targetWeekSettled =
           !hasReplaceableInvalidation &&
           (enteredAlive.length === 0 ||
@@ -705,7 +719,8 @@ export const applySurvivorScoringRevision = internalMutation({
       }
     }
 
-    // Terminal winners — only from settled verified weeks.
+    // Terminal winners — only from settled verified weeks, and only when every
+    // earlier Pool Week in the replay is also resolved for Alive entrants.
     // Competitive ids in terminal helpers are entry ids (stable string keys).
     let poolStatus: "active" | "completed" = pool.status;
     if (targetWeekSettled) {
@@ -722,7 +737,7 @@ export const applySurvivorScoringRevision = internalMutation({
       const terminal = decideSurvivorTerminalOutcome({
         week: args.week,
         finalWeek,
-        weekSettled: true,
+        weekSettled: !priorWeeksUnresolved,
         enteredAliveIds: enteredAliveAtTarget.map((id) => id as string),
         afterWeek,
       });
