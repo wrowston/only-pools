@@ -169,7 +169,9 @@ async function participantHasPriorCompleteConfidenceSet(
 
   for (const membership of memberships) {
     for (let week = 1; week <= 18; week += 1) {
-      const pickSet = await ctx.db
+      // Multi-entry pools store one pick set per entry for the same
+      // pool/participant/week — never .unique() on this index.
+      const pickSets = await ctx.db
         .query("confidencePickSets")
         .withIndex("by_poolId_and_participantId_and_week", (q) =>
           q
@@ -177,22 +179,24 @@ async function participantHasPriorCompleteConfidenceSet(
             .eq("participantId", participantId)
             .eq("week", week),
         )
-        .unique();
-      if (!pickSet || pickSet._id === excludePickSetId) continue;
-      const sheet = await ctx.db
-        .query("confidencePickSheets")
-        .withIndex("by_poolId_and_week", (q) =>
-          q.eq("poolId", pickSet.poolId).eq("week", pickSet.week),
-        )
-        .unique();
-      if (!sheet) continue;
-
-      const picks = await ctx.db
-        .query("confidencePicks")
-        .withIndex("by_pickSetId", (q) => q.eq("pickSetId", pickSet._id))
         .collect();
-      if (isConfidencePickSetComplete(pickSet, picks, sheet.gameIds.length)) {
-        return true;
+      for (const pickSet of pickSets) {
+        if (pickSet._id === excludePickSetId) continue;
+        const sheet = await ctx.db
+          .query("confidencePickSheets")
+          .withIndex("by_poolId_and_week", (q) =>
+            q.eq("poolId", pickSet.poolId).eq("week", pickSet.week),
+          )
+          .unique();
+        if (!sheet) continue;
+
+        const picks = await ctx.db
+          .query("confidencePicks")
+          .withIndex("by_pickSetId", (q) => q.eq("pickSetId", pickSet._id))
+          .collect();
+        if (isConfidencePickSetComplete(pickSet, picks, sheet.gameIds.length)) {
+          return true;
+        }
       }
     }
   }
@@ -245,17 +249,16 @@ export async function maybeMarkConfidencePlayingMilestone(
   poolId: Id<"pools">,
   week: number,
   nowMs: number,
+  entryId: Id<"poolEntries">,
 ): Promise<void> {
   const state = await loadPromptState(ctx, participantId);
   if (state?.memberEligibleAtMs !== undefined) return;
 
+  // Address by entry — pool/participant/week is not unique with multi-entry.
   const pickSet = await ctx.db
     .query("confidencePickSets")
-    .withIndex("by_poolId_and_participantId_and_week", (q) =>
-      q
-        .eq("poolId", poolId)
-        .eq("participantId", participantId)
-        .eq("week", week),
+    .withIndex("by_poolId_and_entryId_and_week", (q) =>
+      q.eq("poolId", poolId).eq("entryId", entryId).eq("week", week),
     )
     .unique();
   if (!pickSet) return;

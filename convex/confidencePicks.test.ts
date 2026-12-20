@@ -560,3 +560,65 @@ describe("Hidden Confidence picks until lock (scenarios 22, 37)", () => {
     }
   });
 });
+
+describe("multi-entry Confidence autosave milestone", () => {
+  it("persists picks when a second entry already has a pick set", async () => {
+    const t = convexTest(schema, modules);
+    const seeded = await seedConfidenceSlate(t);
+    const asAlex = t.withIdentity(fullyVerifiedIdentity());
+    await asAlex.mutation(api.participants.ensureMyParticipant, {});
+    const pool = await asAlex.mutation(api.pools.createPool, {
+      name: "Multi Entry Conf",
+      type: "confidence",
+      startWeek: 1,
+      pickLockMode: "gameKickoff",
+      maxEntriesPerUser: 2,
+    });
+
+    const firstSheet = await asAlex.mutation(api.confidencePicks.ensurePickSheet, {
+      poolId: pool.poolId,
+      week: 1,
+    });
+    await asAlex.mutation(api.pools.addPoolEntry, { poolId: pool.poolId });
+    const entries = await asAlex.query(api.pools.listMyPoolEntries, {
+      poolId: pool.poolId,
+      nowMs: Date.now(),
+    });
+    expect(entries.entries).toHaveLength(2);
+    const secondEntryId = entries.entries.find(
+      (e) => e.entryId !== firstSheet.entryId,
+    )?.entryId;
+    expect(secondEntryId).toBeTruthy();
+
+    await asAlex.mutation(api.confidencePicks.ensurePickSheet, {
+      poolId: pool.poolId,
+      week: 1,
+      entryId: secondEntryId,
+    });
+
+    const ranking = defaultConfidenceRanking(2, 16);
+    const result = await asAlex.mutation(api.confidencePicks.autosaveConfidence, {
+      poolId: pool.poolId,
+      week: 1,
+      entryId: firstSheet.entryId,
+      predictions: [
+        { gameId: seeded.game1Id, pickedTeamId: seeded.kc },
+        { gameId: seeded.game2Id, pickedTeamId: seeded.phi },
+      ],
+      confidenceReorder: [
+        { gameId: seeded.game1Id, confidenceValue: ranking[0]! },
+        { gameId: seeded.game2Id, confidenceValue: ranking[1]! },
+      ],
+      tiebreakerPrediction: 41,
+    });
+
+    expect(result.saveTrust.status).toBe("saved");
+    const mine = await asAlex.query(api.confidencePicks.getMyConfidencePickSet, {
+      poolId: pool.poolId,
+      week: 1,
+      entryId: firstSheet.entryId,
+    });
+    expect(mine?.origin).toBe("authored");
+    expect(mine?.tiebreakerPrediction).toBe(41);
+  });
+});
