@@ -231,10 +231,12 @@ export async function ensureParticipant(
 
   const patch: Partial<Doc<"participants">> = {
     displayName: claims.displayName,
-    email: claims.email,
-    phone: claims.phone,
     ageConfirmed: true,
   };
+  // Sparse Clerk/Convex JWTs often omit email/phone. Never wipe stored
+  // contacts — enrich only when the current identity still carries them.
+  if (claims.email !== undefined) patch.email = claims.email;
+  if (claims.phone !== undefined) patch.phone = claims.phone;
   // Never wipe a stored photo when JWT/client omit the URL on this request.
   if (avatarUrl) patch.avatarUrl = avatarUrl;
 
