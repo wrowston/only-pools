@@ -1059,7 +1059,7 @@ export const getWeekBoard = query({
         boardEntryId !== undefined
           ? picks.find((p) => p.entryId === boardEntryId)
           : picks.find((p) => p.participantId === participant._id);
-      if (myPick) {
+      if (myPick && myPick.invalidated !== true) {
         mySurvivorPick = {
           nflTeamId:
             myPick.provenance === "omission"

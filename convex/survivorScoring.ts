@@ -213,60 +213,85 @@ async function invalidateLaterProvisionals(
 }
 
 /**
- * Corrected Result restoring eligibility also reinstates later Provisional
- * Survivor Picks invalidated by that earlier elimination (team re-reserved).
- * Cancellation invalidations remain released so the participant can replace.
+ * Re-reserve a Survivor team after clearing an invalidation that no longer
+ * applies (Corrected Result reinstating eligibility or undoing a false cancel).
  */
-async function reinstateProvisionalIfNeeded(
+async function reReserveSurvivorTeam(
   ctx: MutationCtx,
   pick: Doc<"survivorPicks">,
   nowMs: number,
+): Promise<void> {
+  if (pick.nflTeamId === undefined || pick.entryId === undefined) return;
+  const reservations = await ctx.db
+    .query("survivorTeamReservations")
+    .withIndex("by_poolId_and_entryId_and_nflTeamId", (q) =>
+      q
+        .eq("poolId", pick.poolId)
+        .eq("entryId", pick.entryId)
+        .eq("nflTeamId", pick.nflTeamId!),
+    )
+    .take(8);
+  let reserved = false;
+  for (const res of reservations) {
+    if (res.week === pick.week) {
+      await ctx.db.patch(res._id, {
+        released: false,
+        updatedAtMs: nowMs,
+      });
+      reserved = true;
+    }
+  }
+  if (!reserved) {
+    await ctx.db.insert("survivorTeamReservations", {
+      poolId: pick.poolId,
+      participantId: pick.participantId,
+      entryId: pick.entryId,
+      nflTeamId: pick.nflTeamId,
+      week: pick.week,
+      released: false,
+      updatedAtMs: nowMs,
+    });
+  }
+}
+
+/**
+ * Corrected Result restoring eligibility also reinstates later Provisional
+ * Survivor Picks invalidated by that earlier elimination (team re-reserved).
+ * Cancellation invalidations remain released while the Verified Result is still
+ * CANC so the participant can replace; a Corrected Result away from CANC
+ * restores the original pick and re-reserves its team.
+ */
+async function reinstateInvalidatedPickIfNeeded(
+  ctx: MutationCtx,
+  pick: Doc<"survivorPicks">,
+  game: Doc<"nflGames"> | null,
+  nowMs: number,
 ): Promise<Doc<"survivorPicks">> {
-  if (
-    !pick.invalidated ||
-    !pick.provisional ||
-    pick.invalidationReason !== "earlier_elimination"
-  ) {
+  if (!pick.invalidated) {
     return pick;
   }
+
+  const restoreEarlierElimination =
+    pick.provisional === true &&
+    pick.invalidationReason === "earlier_elimination";
+  const restorePreLockCancellation =
+    pick.invalidationReason === "pre_lock_cancellation" &&
+    game !== null &&
+    game.resultAuthority === "verified" &&
+    game.verifiedResult !== undefined &&
+    game.verifiedResult.status !== "CANC";
+
+  if (!restoreEarlierElimination && !restorePreLockCancellation) {
+    return pick;
+  }
+
   await ctx.db.patch(pick._id, {
     invalidated: undefined,
     invalidatedAtMs: undefined,
     invalidationReason: undefined,
     updatedAtMs: nowMs,
   });
-  if (pick.nflTeamId && pick.entryId !== undefined) {
-    const reservations = await ctx.db
-      .query("survivorTeamReservations")
-      .withIndex("by_poolId_and_entryId_and_nflTeamId", (q) =>
-        q
-          .eq("poolId", pick.poolId)
-          .eq("entryId", pick.entryId)
-          .eq("nflTeamId", pick.nflTeamId!),
-      )
-      .take(8);
-    let reserved = false;
-    for (const res of reservations) {
-      if (res.week === pick.week) {
-        await ctx.db.patch(res._id, {
-          released: false,
-          updatedAtMs: nowMs,
-        });
-        reserved = true;
-      }
-    }
-    if (!reserved) {
-      await ctx.db.insert("survivorTeamReservations", {
-        poolId: pick.poolId,
-        participantId: pick.participantId,
-        entryId: pick.entryId,
-        nflTeamId: pick.nflTeamId,
-        week: pick.week,
-        released: false,
-        updatedAtMs: nowMs,
-      });
-    }
-  }
+  await reReserveSurvivorTeam(ctx, pick, nowMs);
   const refreshed = await ctx.db.get(pick._id);
   return refreshed ?? pick;
 }
@@ -459,16 +484,22 @@ export const applySurvivorScoringRevision = internalMutation({
           continue;
         }
 
-        // Correction restoring eligibility reinstates later provisionals.
-        if (pick?.invalidated) {
-          pick = await reinstateProvisionalIfNeeded(ctx, pick, nowMs);
-          pickByEntry.set(entry._id, pick);
-        }
-
         const game =
           pick?.gameId !== undefined
             ? (games.find((g) => g._id === pick.gameId) ?? null)
             : null;
+
+        // Correction restoring eligibility reinstates later provisionals, and
+        // a Corrected Result away from CANC restores pre-lock cancellations.
+        if (pick?.invalidated) {
+          pick = await reinstateInvalidatedPickIfNeeded(
+            ctx,
+            pick,
+            game,
+            nowMs,
+          );
+          pickByEntry.set(entry._id, pick);
+        }
 
         const outcome = resolveSurvivorPickOutcome({
           pick: pick

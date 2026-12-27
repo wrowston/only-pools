@@ -66,14 +66,23 @@ export function resolveSurvivorPickOutcome(args: {
 }): SurvivorPickOutcomeKind {
   const { pick, game, weekFullyLocked } = args;
 
+  const cancelSupersededByCorrection =
+    pick?.invalidated === true &&
+    pick.invalidationReason === "pre_lock_cancellation" &&
+    game?.resultAuthority === "verified" &&
+    game.verifiedStatus !== undefined &&
+    game.verifiedStatus !== null &&
+    game.verifiedStatus !== "CANC";
+
   if (
     pick?.invalidated &&
-    pick.invalidationReason === "pre_lock_cancellation"
+    pick.invalidationReason === "pre_lock_cancellation" &&
+    !cancelSupersededByCorrection
   ) {
     return weekFullyLocked ? "missing_pick" : "pending";
   }
 
-  if (pick?.invalidated) {
+  if (pick?.invalidated && !cancelSupersededByCorrection) {
     return "invalidated";
   }
 

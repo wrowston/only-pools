@@ -636,6 +636,162 @@ describe("scenario 26 — Survivor and Confidence cancellation paths", () => {
     });
   });
 
+  it("Corrected Result CANC→FT restores a pre-lock canceled Survivor pick", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seedWorld(t);
+    const { asAlex, poolId, memberIds } = await createSurvivorPool(t, []);
+
+    await asAlex.mutation(api.survivorPicks.autosaveSurvivorPick, {
+      poolId,
+      week: 1,
+      nflTeamId: s.kc,
+    });
+
+    await t.run(async (ctx) => {
+      await ctx.db.patch(s.week1GameId, {
+        resultAuthority: "verified",
+        lifecycle: "canceled",
+        homeScore: 0,
+        awayScore: 0,
+        verifiedResult: {
+          homeScore: 0,
+          awayScore: 0,
+          verifiedAtMs: Date.now(),
+          status: "CANC",
+        },
+      });
+    });
+
+    vi.useFakeTimers();
+    try {
+      await t.mutation(
+        internal.survivorScoring.handleVerifiedCancellation,
+        { gameId: s.week1GameId },
+      );
+      await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const afterCancel = await t.run(async (ctx) => ({
+      pick: await ctx.db
+        .query("survivorPicks")
+        .withIndex("by_poolId_and_participantId_and_week", (q) =>
+          q
+            .eq("poolId", poolId)
+            .eq("participantId", memberIds.alex)
+            .eq("week", 1),
+        )
+        .unique(),
+      reservation: await ctx.db
+        .query("survivorTeamReservations")
+        .withIndex("by_poolId_and_participantId_and_nflTeamId", (q) =>
+          q
+            .eq("poolId", poolId)
+            .eq("participantId", memberIds.alex)
+            .eq("nflTeamId", s.kc),
+        )
+        .unique(),
+    }));
+    expect(afterCancel.pick).toMatchObject({
+      invalidated: true,
+      invalidationReason: "pre_lock_cancellation",
+      nflTeamId: s.kc,
+    });
+    expect(afterCancel.reservation?.released).toBe(true);
+
+    const boardAfterCancel = await asAlex.query(
+      api.survivorPicks.getMySurvivorPick,
+      { poolId, week: 1 },
+    );
+    expect(boardAfterCancel).toMatchObject({
+      hasPick: false,
+      nflTeamId: null,
+    });
+
+    // Kickoff passes without a replacement, then Corrected Result restores FT.
+    await t.run(async (ctx) => {
+      await ctx.db.patch(s.week1GameId, {
+        scheduledKickoffMs: Date.now() - 2 * 60 * 60 * 1000,
+        lifecycle: "terminal",
+        homeScore: 27,
+        awayScore: 24,
+        resultAuthority: "verified",
+        verifiedResult: {
+          homeScore: 27,
+          awayScore: 24,
+          verifiedAtMs: Date.now(),
+          status: "FT",
+        },
+        priorVerifiedResult: {
+          homeScore: 0,
+          awayScore: 0,
+          status: "CANC",
+          verifiedAtMs: Date.now() - 60_000,
+          supersededAtMs: Date.now(),
+        },
+      });
+    });
+    await asAlex.mutation(api.survivorPicks.materializeSurvivorLocks, {
+      poolId,
+      week: 1,
+    });
+
+    vi.useFakeTimers();
+    try {
+      await t.mutation(
+        internal.survivorScoring.scoreSurvivorPoolsForVerifiedGame,
+        { gameId: s.week1GameId },
+      );
+      await t.finishAllScheduledFunctions(() => vi.runAllTimers());
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const afterCorrection = await t.run(async (ctx) => ({
+      pick: await ctx.db
+        .query("survivorPicks")
+        .withIndex("by_poolId_and_participantId_and_week", (q) =>
+          q
+            .eq("poolId", poolId)
+            .eq("participantId", memberIds.alex)
+            .eq("week", 1),
+        )
+        .unique(),
+      reservation: await ctx.db
+        .query("survivorTeamReservations")
+        .withIndex("by_poolId_and_participantId_and_nflTeamId", (q) =>
+          q
+            .eq("poolId", poolId)
+            .eq("participantId", memberIds.alex)
+            .eq("nflTeamId", s.kc),
+        )
+        .unique(),
+      outcome: await ctx.db
+        .query("survivorPickOutcomes")
+        .withIndex("by_poolId_and_participantId_and_week", (q) =>
+          q
+            .eq("poolId", poolId)
+            .eq("participantId", memberIds.alex)
+            .eq("week", 1),
+        )
+        .unique(),
+      standing: await ctx.db
+        .query("seasonStandings")
+        .withIndex("by_poolId_and_participantId", (q) =>
+          q.eq("poolId", poolId).eq("participantId", memberIds.alex),
+        )
+        .unique(),
+    }));
+    expect(afterCorrection.pick?.invalidated).not.toBe(true);
+    expect(afterCorrection.pick?.invalidationReason).toBeUndefined();
+    expect(afterCorrection.reservation?.released).toBe(false);
+    expect(afterCorrection.outcome?.outcome).toBe("win");
+    // Sole remaining Alive entry after the Corrected Result win.
+    expect(afterCorrection.standing?.eligibility).toBe("winner");
+    expect(afterCorrection.standing?.eliminationReason).toBeUndefined();
+  });
+
   it("post-lock Survivor cancel yields No-Contest Advance consuming the team", async () => {
     const t = convexTest(schema, modules);
     const s = await seedWorld(t);
