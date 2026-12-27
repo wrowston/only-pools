@@ -470,6 +470,56 @@ describe("API-Sports schedule synchronization", () => {
     });
   });
 
+  it("rejects a stale schedule observation so an older fetch cannot restore a prior kickoff", async () => {
+    const t = convexTest(schema, modules);
+    const seeded = await seedSchedule(t);
+    const originalKickoffMs = seeded.kickoffMs;
+    const postponedKickoffMs = seeded.kickoffMs + 48 * 60 * 60 * 1000;
+    const newerObservedAtMs = observedAtMs + 60_000;
+
+    const postponed = await t.mutation(
+      internal.syncSchedule.applyScheduleGameObservation,
+      scheduleObservation(seeded, {
+        scheduledKickoffMs: postponedKickoffMs,
+        observedAtMs: newerObservedAtMs,
+      }),
+    );
+    expect(postponed.status).toBe("applied");
+
+    const stale = await t.mutation(
+      internal.syncSchedule.applyScheduleGameObservation,
+      scheduleObservation(seeded, {
+        scheduledKickoffMs: originalKickoffMs,
+        observedAtMs,
+      }),
+    );
+    expect(stale).toEqual({
+      status: "stale",
+      gameId: seeded.gameId,
+      incidentId: null,
+    });
+
+    const afterStale = await t.run(async (ctx) => ctx.db.get(seeded.gameId));
+    expect(afterStale?.scheduledKickoffMs).toBe(postponedKickoffMs);
+    expect(afterStale?.lastObservedAtMs).toBe(newerObservedAtMs);
+    expect(afterStale?.kickoffLockReachedAtMs).toBeUndefined();
+
+    // After the original kickoff time passes, a correct postponement must not
+    // latch Pick Lock from the stale original kickoff that was never restored.
+    const afterOriginalKickoffMs = originalKickoffMs + 60_000;
+    const refresh = await t.mutation(
+      internal.syncSchedule.applyScheduleGameObservation,
+      scheduleObservation(seeded, {
+        scheduledKickoffMs: postponedKickoffMs,
+        observedAtMs: afterOriginalKickoffMs,
+      }),
+    );
+    expect(refresh.status).toBe("applied");
+    const afterRefresh = await t.run(async (ctx) => ctx.db.get(seeded.gameId));
+    expect(afterRefresh?.scheduledKickoffMs).toBe(postponedKickoffMs);
+    expect(afterRefresh?.kickoffLockReachedAtMs).toBeUndefined();
+  });
+
   it("isolates an unresolved NFL Game while applying valid batch siblings", async () => {
     const t = convexTest(schema, modules);
     const seeded = await seedSchedule(t);
