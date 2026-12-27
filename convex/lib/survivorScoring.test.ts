@@ -178,6 +178,65 @@ describe("resolveSurvivorPickOutcome (scenario 32)", () => {
         weekFullyLocked: true,
       }),
     ).toBe("missing_pick");
+    expect(
+      resolveSurvivorPickOutcome({
+        pick,
+        game: {
+          gameId: "g1",
+          homeTeamId: "kc",
+          awayTeamId: "buf",
+          resultAuthority: "verified",
+          homeScore: 0,
+          awayScore: 0,
+          verifiedStatus: "CANC",
+        },
+        weekFullyLocked: false,
+      }),
+    ).toBe("pending");
+  });
+
+  it("scores a pre-lock cancellation once a Corrected Result replaces CANC", () => {
+    const pick = {
+      participantId: "p1",
+      week: 1,
+      nflTeamId: "kc",
+      gameId: "g1",
+      provenance: "authored" as const,
+      provisional: false,
+      invalidated: true,
+      invalidationReason: "pre_lock_cancellation" as const,
+      locked: true,
+    };
+    expect(
+      resolveSurvivorPickOutcome({
+        pick,
+        game: {
+          gameId: "g1",
+          homeTeamId: "kc",
+          awayTeamId: "buf",
+          resultAuthority: "verified",
+          homeScore: 27,
+          awayScore: 24,
+          verifiedStatus: "FT",
+        },
+        weekFullyLocked: true,
+      }),
+    ).toBe("win");
+    expect(
+      resolveSurvivorPickOutcome({
+        pick,
+        game: {
+          gameId: "g1",
+          homeTeamId: "kc",
+          awayTeamId: "buf",
+          resultAuthority: "verified",
+          homeScore: 17,
+          awayScore: 24,
+          verifiedStatus: "FT",
+        },
+        weekFullyLocked: true,
+      }),
+    ).toBe("loss");
   });
 
   it("keeps earlier-elimination invalidations out of active scoring", () => {

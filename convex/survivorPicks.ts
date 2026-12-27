@@ -653,6 +653,21 @@ export const getMySurvivorPick = query({
         : null;
     }
 
+    // Pre-lock cancellation invalidates and releases the team for replacement.
+    // Surface that as no saved pick so the author board does not keep the
+    // canceled selection looking Saved through the replacement window.
+    if (pick.invalidated === true) {
+      return {
+        hasPick: false,
+        locked: pick.locked,
+        provenance: pick.provenance,
+        nflTeamId: null,
+        provisional: pick.provisional,
+        updatedAtMs: pick.updatedAtMs,
+        entryId: entry._id,
+      };
+    }
+
     return {
       hasPick: true,
       locked: pick.locked,

@@ -122,6 +122,11 @@ type ScheduleApplyResult =
       kickoffLockReachedAtMs: number | null;
     }
   | {
+      status: "stale";
+      gameId: Id<"nflGames">;
+      incidentId: null;
+    }
+  | {
       status: "outside_live_window";
       gameId: Id<"nflGames">;
       incidentId: Id<"operatorIncidents"> | null;
@@ -353,6 +358,19 @@ export const applyScheduleGameObservation = internalMutation({
     if (!game) {
       throw new Error("Reconciled NFL Game no longer exists");
     }
+    // Overlapping season fetches can finish out of order. Refuse older
+    // observations so a stale kickoff cannot overwrite a newer postponement
+    // and later latch Game Kickoff Lock when the wrong time passes.
+    if (
+      game.lastObservedAtMs !== undefined &&
+      observation.observedAtMs < game.lastObservedAtMs
+    ) {
+      return {
+        status: "stale" as const,
+        gameId: game._id,
+        incidentId: null,
+      };
+    }
     if (
       observation.providerStatus.recognized &&
       isBeforeLiveWindowStart({
@@ -509,8 +527,11 @@ async function applyBatch(
         internal.syncSchedule.applyScheduleGameObservation,
         { ...item, productionFence },
       );
-      if (result.status === "applied") summary.applied += 1;
-      else summary.unresolved += 1;
+      if (result.status === "applied" || result.status === "stale") {
+        summary.applied += 1;
+      } else {
+        summary.unresolved += 1;
+      }
     } catch {
       summary.failed += 1;
       try {
